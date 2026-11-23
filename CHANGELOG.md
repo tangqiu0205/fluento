@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.2] - 2026-11-23
+
+### Changed
+
+- Add a close button to the main-content fallback notice. Dismissing it returns the page's translation controls to their idle state without switching to whole-page translation.
+
+### Fixed
+
+- Translate the focused input with `Alt+A` when no text is selected. Selected text still takes priority.
+- Let configured shortcuts such as `Alt+F` work when they share a key combination with a browser menu accelerator.
+- Handle Option shortcuts in focused text fields on macOS Firefox and Safari, and recognize macOS shortcut symbols in Chrome's conflict warnings.
+
 ## [1.0.1] - 2026-11-18
 
 ### Fixed
