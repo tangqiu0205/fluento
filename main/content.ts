@@ -2325,14 +2325,19 @@ export async function content() {
         scopeNotice = null
     }
 
+    function shouldShowScopeNotice() {
+        return isTopFrame && globalSwitch && translateStatus && mainOnly() && !mainRoots.length
+            && !restoreOriginalTask
+    }
+
     async function updateScopeNotice() {
-        if (!isTopFrame || !globalSwitch || !translateStatus || !mainOnly() || mainRoots.length) {
+        if (!shouldShowScopeNotice()) {
             removeScopeNotice()
             return
         }
         if (scopeNotice) return
         const { t } = await import('./aiWriting/i18n')
-        if (!globalSwitch || !translateStatus || !mainOnly() || mainRoots.length || scopeNotice) return
+        if (!shouldShowScopeNotice() || scopeNotice) return
         const host = document.createElement('div')
         host.id = 'fluento-page-scope-notice'
         host.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:2147483647'
@@ -2340,12 +2345,14 @@ export async function content() {
         const style = document.createElement('style')
         style.textContent = `
           :host { color-scheme: light dark; }
-          div { display:flex; align-items:center; flex-wrap:wrap; gap:10px; max-width:min(340px,calc(100vw - 48px)); padding:10px 12px; border:1px solid color-mix(in srgb, CanvasText 24%, transparent); border-radius:10px; background:Canvas; color:CanvasText; box-shadow:0 2px 12px #0003; font:13px/1.4 system-ui,sans-serif; }
+          div { position:relative; box-sizing:border-box; display:flex; align-items:center; flex-wrap:wrap; gap:10px; max-width:min(340px,calc(100vw - 32px)); padding:10px 40px 10px 12px; border:1px solid color-mix(in srgb, CanvasText 24%, transparent); border-radius:10px; background:Canvas; color:CanvasText; box-shadow:0 2px 12px #0003; font:13px/1.4 system-ui,sans-serif; }
           button { cursor:pointer; border:0; border-radius:6px; padding:5px 9px; font:600 13px system-ui,sans-serif; color:HighlightText; background:Highlight; }
+          button.dismiss { position:absolute; top:2px; right:4px; width:28px; height:28px; padding:0; font-size:20px; color:CanvasText; background:transparent; }
+          button.dismiss:hover { background:color-mix(in srgb, CanvasText 12%, transparent); }
         `
         const notice = document.createElement('div')
-        notice.setAttribute('role', 'status')
         const label = document.createElement('span')
+        label.setAttribute('role', 'status')
         label.textContent = t('pageScopeNotFound', 'Main content not found.')
         const action = document.createElement('button')
         action.type = 'button'
@@ -2354,7 +2361,16 @@ export async function content() {
             void useTemporaryFullPage()
             relayToSubframes(TRANSLATE_ACTION.TRANSLATE_FULL_PAGE_ONCE)
         }
-        notice.append(label, action)
+        const dismiss = document.createElement('button')
+        dismiss.type = 'button'
+        dismiss.className = 'dismiss'
+        dismiss.textContent = '×'
+        dismiss.setAttribute('aria-label', t('close', 'Close'))
+        dismiss.onclick = () => {
+            void restoreOriginalAction()
+            relayToSubframes(TRANSLATE_ACTION.SHOW_ORIGINAL)
+        }
+        notice.append(label, action, dismiss)
         shadow.append(style, notice)
         scopeNotice = host
         document.documentElement.append(host)

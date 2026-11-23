@@ -120,6 +120,29 @@ test('missing main content offers a one-page full translation without changing t
     await sendAction(serviceWorker, 'showOriginal');
     await expect(page.locator('.fluento-translation')).toHaveCount(0);
     await sendAction(serviceWorker, 'translate');
-    await expect(notice.getByRole('button')).toBeVisible();
+    await expect(notice.getByRole('button', { name: 'Translate full page' })).toBeVisible();
     await expect(page.locator('.fluento-translation')).toHaveCount(0);
+});
+
+test('the bottom-right missing content notice has a top-right close button that resets translation', async ({ context, page, seedConfig, serviceWorker }) => {
+    const recorder = await mockTranslateProviders(context);
+    await seedConfig({ fluento_config_pageTranslationScope: 'main', fluento_config_interfaceLanguage: 'en', fluento_config_floatBallSwitch: true });
+    await context.route('**/translation-scope.html', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html>' + noMain }));
+    await page.goto('/translation-scope.html');
+    const notice = page.locator('#fluento-page-scope-notice');
+    const floatBall = page.locator('#fluento-float-ball-host');
+    const close = notice.getByRole('button', { name: 'Close', exact: true });
+    await expect(notice).toHaveCSS('bottom', '16px');
+    await expect(notice).toHaveCSS('right', '16px');
+    await expect(close).toHaveCSS('position', 'absolute');
+    await expect(close).toHaveCSS('top', '2px');
+    await expect(close).toHaveCSS('right', '4px');
+    await expect(floatBall.getByRole('switch', { name: 'Show original', checked: true })).toBeVisible();
+    await close.click();
+    await expect(notice).toHaveCount(0);
+    await expect(floatBall.getByRole('switch', { name: 'Translate this page', checked: false })).toBeVisible();
+    expect(recorder.requests).toBe(0);
+    await sendAction(serviceWorker, 'translate');
+    await expect(notice.getByRole('button', { name: 'Translate full page' })).toBeVisible();
+    expect(recorder.requests).toBe(0);
 });
