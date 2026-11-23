@@ -14,6 +14,8 @@ import {
     SYNC_ACTION,
     SYNC_PROVIDER_ID,
     IS_FIREFOX,
+    IS_MAC,
+    IS_SAFARI,
 } from "@/main/constants";
 import { Browser, browser } from "wxt/browser";
 import type { InterfaceLang } from "@/main/constants";
@@ -27,6 +29,7 @@ import { getDomainWithPortFromUrl } from '@/utils/url';
 import { configRepo, domainRepo, ruleRepo, type DomainDoc, type DomainField } from "@/main/storage/configStore";
 import * as translationCache from "@/main/storage/translationCache";
 import { synthesizeTts } from "@/main/ttsService";
+import { mirrorBrowserCommands } from "./browserCommandMirror";
 import { buildSnapshot, applyImportedSnapshot, redactSecrets } from "@/main/storage/snapshot";
 import {
     getActiveProviderId,
@@ -100,7 +103,13 @@ export async function background() {
     // toggled with the global switch) means Firefox never restarts the page for
     // the shortcut, so shortcuts silently die once the extension goes idle. The
     // listener itself reads the global switch from storage at dispatch time.
-    browser.commands.onCommand.addListener(shortcutKeyListener);
+    browser.commands.onCommand.addListener((command) => { void dispatchCommand(command) });
+    const useTextFieldCommands = IS_MAC && (IS_FIREFOX || IS_SAFARI);
+    if (useTextFieldCommands) {
+        const commands = browser.commands as typeof browser.commands & { onChanged?: { addListener(listener: () => void): void } };
+        commands.onChanged?.addListener(() => { void mirrorBrowserCommands() });
+        void mirrorBrowserCommands();
+    }
 
     // IMPORTANT (MV3): an idle SW is torn down and cold-started by the very event
     // that needs it. runtime.onMessage / onConnect listeners MUST be registered
@@ -511,6 +520,12 @@ export async function background() {
                     ).catch(() => { })
                 }
                 break
+            case ACTION.BROWSER_COMMAND_RUN:
+                // Use the originating tab, not whichever tab is currently active.
+                if (useTextFieldCommands && sender.tab?.id != null && typeof message.data?.command === 'string') {
+                    void dispatchCommand(message.data.command, sender.tab.id)
+                }
+                break
             case ACTION.RELAY_FRAMES:
                 // Re-broadcast an inner action to every frame of the sender's
                 // tab. The top-frame content script uses this to fan a
@@ -870,7 +885,7 @@ export async function background() {
         browser.tabs.onActivated.removeListener(tabsActivatedListener)
     }
 
-    async function shortcutKeyListener(command: string) {
+    async function dispatchCommand(command: string, tabId?: number) {
         // Global off ⇒ shortcuts inert. Read the switch from storage on each
         // press rather than a cached flag: this listener is registered
         // synchronously so it can wake a stopped background (see registration
@@ -892,6 +907,10 @@ export async function background() {
             action = TRANSLATE_ACTION.TRANSLATE_SELECTION_INPUT_BOX
         }
         if (!action) return
+        if (tabId != null) {
+            browser.tabs.sendMessage(tabId, { action }).catch(() => { });
+            return
+        }
         browser.tabs.query({ active: true, currentWindow: true }).then((tabs) => {
             if (tabs.length === 0) {
                 return

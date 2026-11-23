@@ -354,6 +354,7 @@ export enum ACTION {
     // RELAY_FRAMES, which broadcasts to EVERY frame — that would echo back to
     // the reporting frame and duplicate the console line.
     REPORT_ERROR = 'reportError',
+    BROWSER_COMMAND_RUN = 'browserCommandRun',
     // Sub-frame → top-frame translating-indicator state, corner-spinner mode
     // only. The corner surface is viewport-anchored, so an iframe drawing its
     // own would land inside the iframe's box; instead each frame reports

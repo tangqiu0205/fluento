@@ -54,6 +54,7 @@ export const INTERNAL_STORAGE_KEYS = [
     // refresh can't rebuild, so there is no reason to carry it in every sync.
     '__fluento_site_rule_cache',
     '__fluento_site_rule_official',
+    '__fluento_browser_commands',
 ] as const;
 
 export type DomainDoc = {

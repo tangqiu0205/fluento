@@ -1,5 +1,5 @@
 import { alignSentenceBlocks, splitSentence, wrapTextNode2Span } from "@/main/dom/sentence";
-import { TAB_ACTION, TRANSLATE_STATUS_KEY, CONFIG_KEY, DB_ACTION, TRANSLATE_SERVICE, DOMAIN_STRATEGY, TRANSLATE_ACTION, ACTION, STORAGE_ACTION, VIEW_STRATEGY, DEFAULT_STRATEGY, ELEMENT_STATUS, APP_NAME, APP_NAME_WITH_SUFFIX, DEFAULT_VALUE, STATUS_SUCCESS, CONFIG_VALUE_TO_KEY, LANGUAGES_MAP, IS_FIREFOX, browserTargetLanguage, FLOAT_BALL_STYLE, EXTENSION_INVALID_CONTEXT_MSG, STYLE_BLUR, TRANSLATING_ANIMATION, IS_MAC } from "./constants";
+import { TAB_ACTION, TRANSLATE_STATUS_KEY, CONFIG_KEY, DB_ACTION, TRANSLATE_SERVICE, DOMAIN_STRATEGY, TRANSLATE_ACTION, ACTION, STORAGE_ACTION, VIEW_STRATEGY, DEFAULT_STRATEGY, ELEMENT_STATUS, APP_NAME, APP_NAME_WITH_SUFFIX, DEFAULT_VALUE, STATUS_SUCCESS, CONFIG_VALUE_TO_KEY, LANGUAGES_MAP, IS_FIREFOX, browserTargetLanguage, FLOAT_BALL_STYLE, EXTENSION_INVALID_CONTEXT_MSG, STYLE_BLUR, TRANSLATING_ANIMATION, IS_MAC, IS_SAFARI } from "./constants";
 import { restore, translateParams, getTranslateResult, translate, TranslateResult } from "./translateClient";
 import { buildNoTranslateLanguageSet, isNoTranslateLanguage } from "./noTranslateLanguage";
 import { findMainContentRoots, NON_ARTICLE_SELECTOR, type PageTranslationScope } from './pageTranslationScope';
@@ -10,7 +10,7 @@ import { notifyBackground, runtimeSendMessage, sendMessageToBackground } from ".
 import { browser } from "wxt/browser"
 import { mountFloatBall, type FloatBallController } from "./floatBall";
 import { mountAiWritingDot } from "./aiWriting/floatingDot";
-import { isAiWritingTarget } from "./aiWriting/inputDetector";
+import { isAiWritingTarget, isSelectableTextControl } from "./aiWriting/inputDetector";
 import { openWorkbench, ensureWorkbenchMounted, destroyWorkbench } from "./aiWriting/workbench";
 import { isInSelectionPopup, openSelectionTranslate } from "./aiWriting/selectionPopup";
 import { mountSelectionIcon } from "./selectionIcon";
@@ -25,6 +25,8 @@ import { documentBody, getElementText } from "@/utils/dom";
 import { readConfig, watchConfig } from "@/utils/reactiveConfig";
 import { getDomainWithPortFromUrl } from "@/utils/url";
 import { createGestureEngine } from "@/main/customShortcut/gestureEngine";
+import { browserShortcutsFrom, commandSwallowedByTextInput, type BrowserShortcut } from "./customShortcut/browserShortcuts";
+import { watchBrowserCommands } from "./browserCommandMirror";
 import {
     CUSTOM_SHORTCUT_ACTION,
     GESTURE_TRIGGER,
@@ -34,6 +36,7 @@ import {
     comboKeys,
     findShortcut,
     gestureKeyOf,
+    isModifierToken,
     normalizeBindings,
     normalizeCustomShortcuts,
     resolveGestures,
@@ -346,6 +349,13 @@ export async function content() {
         watchConfig<unknown[]>(CONFIG_KEY.CUSTOM_SHORTCUT_LIST, (v) => { customShortcutList = normalizeCustomShortcuts(v); refresh() })
         watchConfig<unknown[]>(CONFIG_KEY.CUSTOM_SHORTCUT_BINDINGS, (v) => { customShortcutBindings = normalizeBindings(v); refresh() })
     }
+    let shortcutInterceptionEnabled = false
+    watchConfig<boolean>(CONFIG_KEY.GLOBAL_SWITCH, (v) => { shortcutInterceptionEnabled = !!v })
+    let textFieldCommands: BrowserShortcut[] = []
+    if (IS_MAC && (IS_FIREFOX || IS_SAFARI)) {
+        // Firefox and Safari can deliver Option+letter as text instead of a browser command.
+        watchBrowserCommands((commands) => { textFieldCommands = browserShortcutsFrom(commands, true) })
+    }
     /**
      * The run of identical characters the focused editable has just received.
      * The rules live in main/customShortcut/typedRun.ts; this only feeds it
@@ -390,23 +400,30 @@ export async function content() {
     // Chromium routes to its own handler exactly those key events the renderer
     // left unhandled, so the KEYUP that opens the menu must be taken too.
     //
-    // Alt+F and friends are unaffected: a browser accelerator is decided on the
-    // ACCELERATOR key's event (the F), which is not this one, and modifier
-    // state itself does not come from the default action of a modifier press.
-    //
     // `Meta` gets no equivalent on purpose: the Start / Command menu belongs to
     // the OS, which takes that key before the page is offered it at all.
     let altClaimed = false
     document.addEventListener('keydown', (e) => {
         if (!isKeyEvent(e)) return
         const key = gestureKeyOf(e)
-        if (key === 'Alt') {
+        const command = shortcutInterceptionEnabled && e.isTrusted && !e.isComposing
+            ? commandSwallowedByTextInput(textFieldCommands, e) : null
+        const takeover = command !== null && focusedTextInput() !== null
+        if (takeover) {
+            e.preventDefault()
+            if (!e.repeat) notifyBackground({ action: ACTION.BROWSER_COMMAND_RUN, data: { command: command.name } })
+        } else if (key === 'Alt') {
             // Before `press` below: `wouldActivate` probes what the key set
             // WOULD become, so it has to be asked while Alt is still out of it.
             if (!e.repeat && !altClaimed && (doubleTapClaimsAlt || customShortcuts.wouldActivate(key, e))) altClaimed = true
             // Auto-repeats included: the menu opens on the release, and a press
             // half of which was cancelled is not a state worth handing over.
             if (altClaimed) e.preventDefault()
+        } else if (shortcutInterceptionEnabled && !e.isComposing && (e.ctrlKey || e.altKey || e.metaKey)
+            && !isModifierToken(key) && customShortcuts.wouldActivate(key, e)) {
+            // A configured chord (e.g. Alt+F) must keep focus in the page until keyup.
+            // Bare and Shift-only shortcuts still type normally.
+            e.preventDefault()
         }
         // Before the repeat guard: a held printable key really does insert a
         // character per repeat, and those are just as much the shortcut's doing.
@@ -417,6 +434,8 @@ export async function content() {
         // the recognizer.
         if (e.repeat) return
         customShortcuts.press(key, e)
+        // Let the press interrupt other gestures, but don't run it as one too.
+        if (takeover) customShortcuts.abort(key)
     }, true);
     document.addEventListener('keyup', (e) => {
         // Symmetrical with the keydown above: a release the engine cannot name
@@ -1529,8 +1548,8 @@ export async function content() {
             }
         }
         if (doInput) {
-            const active = deepActiveElement();
-            if (active instanceof HTMLElement && IsEditableElement(active)) {
+            const active = focusedEditableElement();
+            if (active) {
                 lastEditableElement = active;
                 translateInputBox();
                 return;
@@ -1546,9 +1565,7 @@ export async function content() {
      * listener above, registered in the first synchronous pass, can call it.
      */
     function noteTypedEcho(e: KeyboardEvent) {
-        const active = deepActiveElement()
-        const el = active instanceof HTMLElement && IsEditableElement(active) ? active : null
-        typedEcho = extendTypedRun(typedEcho, e, el)
+        typedEcho = extendTypedRun(typedEcho, e, focusedEditableElement())
     }
 
     /** What the shortcut that just fired can account for, taken and cleared. */
@@ -1595,8 +1612,8 @@ export async function content() {
                 return true
             }
             case CUSTOM_SHORTCUT_ACTION.TRANSLATE_INPUT: {
-                const active = deepActiveElement();
-                if (!(active instanceof HTMLElement) || !IsEditableElement(active)) return false
+                const active = focusedEditableElement();
+                if (!active) return false
                 // Take the shortcut's own characters back out FIRST: they are
                 // in the field the user is asking us to translate, so leaving
                 // them in would both send them to the provider and leave them
@@ -1662,18 +1679,12 @@ export async function content() {
 
     function translateSelectionInputBox() {
         const { selection, text, inPopup } = currentTranslateSelection()
-        if (!text) {
-            // translate input box
-            const active = deepActiveElement()
-            if (!active || !(active instanceof HTMLElement) || IsEditableElement(active)) return
-            lastEditableElement = active
-            translateInputBox()
-            // console.debug('translateSelectionInputBox active: ', active)
+        if (text) {
+            translateSelection(text, selection, inPopup)
             return
         }
-        // console.debug('translateSelectionInputBox text: ', text)
-        translateSelection(text, selection, inPopup)
-
+        const active = focusedTextInput()
+        if (active) void translateInputBox(active)
     }
 
     /**
@@ -1810,6 +1821,18 @@ export async function content() {
         if (container) toggleTranslateContainer(container)
     }
 
+    function focusedEditableElement(): HTMLElement | null {
+        const active = deepActiveElement()
+        return active instanceof HTMLElement && IsEditableElement(active) ? active : null
+    }
+
+    function focusedTextInput(): HTMLElement | null {
+        const active = focusedEditableElement()
+        // Use the same sensitive-field exclusions as selection translation.
+        if (isSelectableTextControl(active)) return !active.readOnly && !active.disabled ? active : null
+        return active?.isContentEditable ? active : null
+    }
+
     function IsEditableElement(element: HTMLElement): boolean {
         if (element.isContentEditable) {
             return true
@@ -1820,9 +1843,9 @@ export async function content() {
         return false
     }
 
-    async function translateInputBox() {
-        if (!lastEditableElement) return
-        const originalText = getElementText(lastEditableElement);
+    async function translateInputBox(target = lastEditableElement) {
+        if (!target) return
+        const originalText = getElementText(target);
         if (originalText === "") return
         const runStream = startTranslate(originalText, shareConfig.aiTargetLanguage, shareConfig.aiTranslateServiceChoice);
         let translatedText = "";
@@ -1843,7 +1866,7 @@ export async function content() {
         // Never overwrite the user's text with a partial or empty result: a
         // stream that ends early would otherwise wipe the input.
         if (translatedText === "") return
-        await applyTextToTarget(lastEditableElement, translatedText);
+        await applyTextToTarget(target, translatedText);
     }
 
     // "Translate selection" context-menu action. The menu fans out to every
