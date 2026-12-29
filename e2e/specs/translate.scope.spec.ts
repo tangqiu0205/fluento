@@ -124,6 +124,39 @@ test('missing main content offers a one-page full translation without changing t
     await expect(page.locator('.fluento-translation')).toHaveCount(0);
 });
 
+test('temporary full translation survives scroll-driven anchor changes but resets on a new SPA route', async ({ context, page, seedConfig }) => {
+    await mockTranslateProviders(context);
+    await seedConfig({ fluento_config_pageTranslationScope: 'main', fluento_config_interfaceLanguage: 'en' });
+    await context.route('**/translation-scope.html', route => route.fulfill({
+        contentType: 'text/html', body: '<!doctype html>' + noMain + '<div id="later-section" style="margin-top: 150vh"></div>',
+    }));
+    await page.goto('/translation-scope.html');
+    const notice = page.locator('#fluento-page-scope-notice');
+    await notice.getByRole('button', { name: 'Translate full page' }).click();
+    const firstTranslation = page.locator('#body .fluento-translation');
+    await expect(firstTranslation).toContainText('「译」');
+
+    await page.evaluate(() => {
+        const section = document.querySelector('#later-section')!;
+        window.addEventListener('scroll', () => {
+            history.replaceState(null, '', '#later-section');
+            section.innerHTML = '<p>More reading content is loaded as the reader scrolls down.</p>';
+        }, { once: true });
+        section.scrollIntoView();
+    });
+    await expect(page).toHaveURL(/#later-section$/);
+    await expect(page.locator('#later-section .fluento-translation')).toContainText('「译」');
+    await expect(firstTranslation).toContainText('「译」');
+    await expect(notice).toHaveCount(0);
+
+    await page.evaluate(() => {
+        history.pushState(null, '', '/another-translation-scope.html');
+        document.querySelector('#later-section')!.append(document.createElement('p'));
+    });
+    await expect(notice.getByRole('button', { name: 'Translate full page' })).toBeVisible();
+    await expect(page.locator('.fluento-translation')).toHaveCount(0);
+});
+
 test('the bottom-right missing content notice has a top-right close button that resets translation', async ({ context, page, seedConfig, serviceWorker }) => {
     const recorder = await mockTranslateProviders(context);
     await seedConfig({ fluento_config_pageTranslationScope: 'main', fluento_config_interfaceLanguage: 'en', fluento_config_floatBallSwitch: true });

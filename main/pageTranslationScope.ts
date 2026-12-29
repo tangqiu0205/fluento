@@ -1,5 +1,13 @@
 export type PageTranslationScope = 'all' | 'main';
 
+export function pageScopeRouteKey(href: string): string {
+    const url = new URL(href);
+    // Hash routers use #/ or #!/ to identify a view; ordinary fragments
+    // (including text fragments) only point somewhere within the same page.
+    if (!/^#!?\//.test(url.hash)) url.hash = '';
+    return url.href;
+}
+
 export const NON_ARTICLE_SELECTOR = 'nav, aside, footer, button, [role="navigation"], [role="complementary"], [role="contentinfo"], [role="button"]';
 
 // Bound the work per candidate. A navigation shell or placeholder is not an

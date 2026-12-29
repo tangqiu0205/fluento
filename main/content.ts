@@ -2,7 +2,7 @@ import { alignSentenceBlocks, splitSentence, wrapTextNode2Span } from "@/main/do
 import { TAB_ACTION, TRANSLATE_STATUS_KEY, CONFIG_KEY, DB_ACTION, TRANSLATE_SERVICE, DOMAIN_STRATEGY, TRANSLATE_ACTION, ACTION, STORAGE_ACTION, VIEW_STRATEGY, DEFAULT_STRATEGY, ELEMENT_STATUS, APP_NAME, APP_NAME_WITH_SUFFIX, DEFAULT_VALUE, STATUS_SUCCESS, CONFIG_VALUE_TO_KEY, LANGUAGES_MAP, IS_FIREFOX, browserTargetLanguage, FLOAT_BALL_STYLE, EXTENSION_INVALID_CONTEXT_MSG, STYLE_BLUR, TRANSLATING_ANIMATION, IS_MAC, IS_SAFARI } from "./constants";
 import { restore, translateParams, getTranslateResult, translate, TranslateResult } from "./translateClient";
 import { buildNoTranslateLanguageSet, isNoTranslateLanguage } from "./noTranslateLanguage";
-import { findMainContentRoots, NON_ARTICLE_SELECTOR, type PageTranslationScope } from './pageTranslationScope';
+import { findMainContentRoots, NON_ARTICLE_SELECTOR, pageScopeRouteKey, type PageTranslationScope } from './pageTranslationScope';
 import { PageTranslationQueue, batchPageUnits } from './pageTranslationQueue';
 import { hasMinimumTranslationTextLength, normalizeMinTranslationTextLength } from './translationTextLength';
 import { partitionByLocalLanguage } from "./noTranslateLanguageFilter";
@@ -1939,10 +1939,15 @@ export async function content() {
             // which website rules match (`/item*` and friends), and without
             // this the whole URL dimension would be dead on SPAs. No history
             // patching, no extra permission, no timer.
-            if (window.location.href !== currentUrl) {
-                currentUrl = window.location.href;
+            const nextUrl = window.location.href;
+            if (nextUrl !== currentUrl) {
+                // Scroll spies often update a section anchor as the reader scrolls.
+                // Keep the temporary override for that page, but still match site
+                // rules against the full URL (including the anchor).
+                const routeChanged = temporaryFullPage && pageScopeRouteKey(currentUrl) !== pageScopeRouteKey(nextUrl);
+                currentUrl = nextUrl;
                 await refreshSiteRules(currentUrl, signal);
-                if (!signal.aborted && (temporaryFullPage || mainOnly())) {
+                if (!signal.aborted && (routeChanged || mainOnly())) {
                     temporaryFullPage = false
                     await changePageScope()
                 }
